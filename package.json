@@ -1,0 +1,33 @@
+{
+  "name": "media-studio",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -p . && vite build",
+    "typecheck": "tsc -p .",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@ffmpeg/core": "^0.12.10",
+    "@ffmpeg/ffmpeg": "^0.12.15",
+    "@ffmpeg/util": "^0.12.2",
+    "@jsquash/webp": "^1.5.0",
+    "@mediabunny/aac-encoder": "^1.66.5",
+    "@mediabunny/mp3-encoder": "^1.66.5",
+    "fflate": "^0.8.3",
+    "gifenc": "^1.0.3",
+    "heic2any": "^0.0.4",
+    "mediabunny": "^1.66.5",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.0"
+  }
+}
