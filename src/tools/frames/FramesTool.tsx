@@ -298,7 +298,7 @@ export function FramesTool() {
       <input ref={fileInput} type="file" accept="video/*,.mkv,.mov,.avi,.webm" className="sr-only" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) open(f); }} />
       <div className="fr-top">
         <div className="card fr-player">
-          <video ref={videoRef} src={url} controls playsInline preload="auto" onTimeUpdate={(e) => setCurrent(e.currentTarget.currentTime)} onSeeked={(e) => setCurrent(e.currentTarget.currentTime)} />
+          <video ref={videoRef} src={`${url}#t=0.001`} controls playsInline preload="auto" onTimeUpdate={(e) => setCurrent(e.currentTarget.currentTime)} onSeeked={(e) => setCurrent(e.currentTarget.currentTime)} />
           <div className="fr-controls">
             <button className="btn" onClick={() => step(-1)} aria-label={t('fr.prevFrame')} title={t('fr.prevFrame')}>
               <Icon name="stepBack" />
@@ -500,6 +500,16 @@ export function FramesTool() {
                 }}
               >
                 <Icon name="image" /> {t('fr.toPhoto')}
+              </button>
+              <button
+                className="btn big"
+                onClick={async () => {
+                  const [file] = await filesFor([preview]);
+                  handoffImage(file, 'cutout');
+                  location.hash = '/photo';
+                }}
+              >
+                <Icon name="cutout" /> {t('fr.toCutout')}
               </button>
               <button
                 className="btn big"

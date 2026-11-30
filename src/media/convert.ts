@@ -52,7 +52,7 @@ function ensureMp3() {
 
 /** Safari/Chrome บางรุ่นสร้างเสียง AAC เองไม่ได้ ใช้ตัวเข้ารหัสเสริม (โหลดเมื่อจำเป็น) */
 let aacReady: Promise<void> | null = null;
-function ensureAac() {
+export function ensureAac() {
   aacReady ??= (async () => {
     if (!(await canEncodeAudio('aac'))) {
       const { registerAacEncoder } = await import('@mediabunny/aac-encoder');
@@ -116,7 +116,7 @@ function outputFormatFor(ext: string): OutputFormat | null {
  * ที่เก็บผลลัพธ์: ถ้าเครื่องรองรับจะเขียนลงพื้นที่เก็บของเว็บโดยตรง (ไม่กินหน่วยความจำ)
  * ไม่งั้นเก็บไว้ในหน่วยความจำ
  */
-async function makeSink(fastStart: boolean): Promise<{ target: Target; finish: () => Promise<Blob>; abort: () => Promise<void> }> {
+export async function makeSink(fastStart: boolean): Promise<{ target: Target; finish: () => Promise<Blob>; abort: () => Promise<void> }> {
   const canStream =
     !fastStart &&
     typeof navigator.storage?.getDirectory === 'function' &&

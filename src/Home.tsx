@@ -10,7 +10,7 @@ const TOOLS: ToolDef[] = [
   { route: 'video', icon: 'scissors', title: 'tool.video.title', desc: 'tool.video.desc', ready: true },
   { route: 'photo', icon: 'image', title: 'tool.photo.title', desc: 'tool.photo.desc', ready: true },
   { route: 'frames', icon: 'frames', title: 'tool.frames.title', desc: 'tool.frames.desc', ready: true },
-  { route: 'watermark', icon: 'eraser', title: 'tool.watermark.title', desc: 'tool.watermark.desc', ready: false, round: 4 },
+  { route: 'watermark', icon: 'eraser', title: 'tool.watermark.title', desc: 'tool.watermark.desc', ready: true },
 ];
 
 export function isIosBrowserTab() {

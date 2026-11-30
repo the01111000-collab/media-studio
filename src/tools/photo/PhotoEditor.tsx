@@ -12,7 +12,9 @@ import { ensureFonts } from '../video/render';
 import { uid } from '../video/model';
 import type { DictKey } from '../../i18n';
 import type { ImageFormat } from '../../media/types';
+import { autoPersonMask, SamSelector, type SamPoint } from '../../ai/segment';
 import {
+  applyCutout,
   ADJUST_KEYS,
   FILTERS,
   applyAdjust,
@@ -33,7 +35,7 @@ import {
   type Rect,
 } from './pipeline';
 
-type Tab = 'crop' | 'adjust' | 'filter' | 'text' | 'overlay';
+type Tab = 'crop' | 'adjust' | 'filter' | 'text' | 'overlay' | 'cutout';
 type Source = { file: File; full: ImageBitmap; preview: HTMLCanvasElement };
 type Overlay = { bitmap: ImageBitmap; blob: Blob };
 type Session = { file: Blob; name: string; type: string; state: PhotoState; overlays: { id: string; blob: Blob }[] };
@@ -119,7 +121,8 @@ export function PhotoEditor() {
       await ensureFonts();
       const incoming = takeHandoffImage();
       if (incoming) {
-        await openFile(incoming);
+        await openFile(incoming.file);
+        if (incoming.tab) setTab(incoming.tab as Tab);
         return;
       }
       const sess = await kvGet<Session>(SESSION_KEY);
@@ -138,7 +141,7 @@ export function PhotoEditor() {
         name: src.file.name,
         type: src.file.type,
         state: s,
-        overlays: [...overlays.current].filter(([id]) => s.layers.some((l) => l.imageId === id)).map(([id, o]) => ({ id, blob: o.blob })),
+        overlays: [...overlays.current].filter(([id]) => s.layers.some((l) => l.imageId === id) || s.cutout?.maskId === id).map(([id, o]) => ({ id, blob: o.blob })),
       };
       kvSet(SESSION_KEY, sess).catch(() => {});
     }, 500);
@@ -148,9 +151,125 @@ export function PhotoEditor() {
   // ---------- วาดภาพตัวอย่าง ----------
   const geo = useMemo(() => {
     if (!src) return null;
-    return renderGeometry(src.preview, src.preview.width, src.preview.height, { ...s, crop: { x: 0, y: 0, w: 1, h: 1 } });
+    const mask = s.cutout ? overlays.current.get(s.cutout.maskId)?.bitmap : undefined;
+    const source = mask ? applyCutout(src.preview, mask, s.cutout!.bg) : src.preview;
+    return renderGeometry(source, source.width, source.height, { ...s, crop: { x: 0, y: 0, w: 1, h: 1 } });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [src, s.rotate, s.flipH, s.flipV, s.straighten]);
+  }, [src, s.rotate, s.flipH, s.flipV, s.straighten, s.cutout, ovVersion]);
+
+  // ---------- ไดคัท ----------
+  const [workMask, setWorkMask] = useState<HTMLCanvasElement | null>(null);
+  const [maskVer, setMaskVer] = useState(0);
+  const samRef = useRef<SamSelector | null>(null);
+  const [points, setPoints] = useState<SamPoint[]>([]);
+  const [cutTool, setCutTool] = useState<'tap+' | 'tap-' | 'brush+' | 'brush-'>('tap+');
+  const [brushSize, setBrushSize] = useState(36);
+  const [aiBusy, setAiBusy] = useState<{ label: string; got?: number; total?: number } | null>(null);
+  const brushing = useRef<{ x: number; y: number } | null>(null);
+  const maskSize = useMemo(() => {
+    if (!src) return { w: 1, h: 1 };
+    const long = Math.min(2048, Math.max(src.full.width, src.full.height));
+    const k = long / Math.max(src.full.width, src.full.height);
+    return { w: Math.round(src.full.width * k), h: Math.round(src.full.height * k) };
+  }, [src]);
+
+  useEffect(() => {
+    samRef.current = null;
+    setWorkMask(null);
+    setPoints([]);
+  }, [src]);
+
+  useEffect(() => {
+    if (tab !== 'cutout' || workMask || !s.cutout) return;
+    const bmp = overlays.current.get(s.cutout.maskId)?.bitmap;
+    if (!bmp) return;
+    const c = document.createElement('canvas');
+    c.width = maskSize.w;
+    c.height = maskSize.h;
+    c.getContext('2d')!.drawImage(bmp, 0, 0, c.width, c.height);
+    setWorkMask(c);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab]);
+
+  const progressFor = (label: string) => (got: number, total: number) => setAiBusy({ label, got, total });
+
+  const runAutoPerson = async () => {
+    if (!src) return;
+    setAiBusy({ label: t('ai.preparing') });
+    try {
+      const m = await autoPersonMask(src.preview, maskSize.w, maskSize.h, progressFor(t('ai.downloading')));
+      setWorkMask(m);
+      setPoints([]);
+      setMaskVer((n) => n + 1);
+    } catch (e) {
+      console.error(e);
+      toast(t('ai.failed'));
+    } finally {
+      setAiBusy(null);
+    }
+  };
+
+  const runSam = async (pts: SamPoint[]) => {
+    if (!src) return;
+    try {
+      if (!samRef.current) {
+        setAiBusy({ label: t('ai.preparing') });
+        samRef.current = await SamSelector.create(src.preview, progressFor(t('ai.downloading')));
+      }
+      setAiBusy({ label: t('ai.selecting') });
+      const m = await samRef.current.mask(pts, maskSize.w, maskSize.h);
+      if (m) {
+        setWorkMask(m);
+        setMaskVer((n) => n + 1);
+      }
+    } catch (e) {
+      console.error(e);
+      toast(t('ai.failed'));
+    } finally {
+      setAiBusy(null);
+    }
+  };
+
+  const paintMask = (x: number, y: number, from?: { x: number; y: number }) => {
+    if (!src) return;
+    let m = workMask;
+    if (!m) {
+      m = document.createElement('canvas');
+      m.width = maskSize.w;
+      m.height = maskSize.h;
+      setWorkMask(m);
+    }
+    const k = maskSize.w / src.preview.width;
+    const ctx = m.getContext('2d')!;
+    ctx.globalCompositeOperation = cutTool === 'brush+' ? 'source-over' : 'destination-out';
+    ctx.strokeStyle = '#fff';
+    ctx.fillStyle = '#fff';
+    ctx.lineCap = 'round';
+    ctx.lineWidth = brushSize * k;
+    ctx.beginPath();
+    if (from) {
+      ctx.moveTo(from.x * k, from.y * k);
+      ctx.lineTo(x * k, y * k);
+      ctx.stroke();
+    } else {
+      ctx.arc(x * k, y * k, (brushSize * k) / 2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalCompositeOperation = 'source-over';
+    setMaskVer((n) => n + 1);
+  };
+
+  const applyCut = async () => {
+    if (!workMask) return;
+    const blob = await new Promise<Blob | null>((r) => workMask.toBlob(r, 'image/png'));
+    if (!blob) return;
+    const bitmap = await createImageBitmap(blob);
+    const id = uid();
+    overlays.current.set(id, { bitmap, blob });
+    setOvVersion((n) => n + 1);
+    setState({ cutout: { maskId: id, bg: s.cutout?.bg ?? 'transparent' } });
+    toast(t('cut.applied'));
+  };
 
   const cropKey = tab === 'crop' ? 'full' : JSON.stringify(s.crop);
   const base = useMemo(() => {
@@ -162,7 +281,45 @@ export function PhotoEditor() {
 
   useEffect(() => {
     const c = canvasRef.current;
-    if (!c || !base) return;
+    if (!c || !src || tab !== 'cutout') return;
+    const id = requestAnimationFrame(() => {
+      const p = src.preview;
+      c.width = p.width;
+      c.height = p.height;
+      const ctx = c.getContext('2d')!;
+      ctx.drawImage(p, 0, 0);
+      if (workMask) {
+        // ส่วนที่ไม่ได้เลือกจะมืดลง
+        ctx.fillStyle = 'rgba(0,0,0,0.6)';
+        ctx.fillRect(0, 0, c.width, c.height);
+        const fg = document.createElement('canvas');
+        fg.width = p.width;
+        fg.height = p.height;
+        const fctx = fg.getContext('2d')!;
+        fctx.drawImage(p, 0, 0);
+        fctx.globalCompositeOperation = 'destination-in';
+        fctx.drawImage(workMask, 0, 0, p.width, p.height);
+        ctx.drawImage(fg, 0, 0);
+      }
+      for (const pt of points) {
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, Math.max(6, p.width / 120), 0, Math.PI * 2);
+        ctx.fillStyle = pt.positive ? '#34c759' : '#ff3b30';
+        ctx.fill();
+        ctx.lineWidth = Math.max(2, p.width / 400);
+        ctx.strokeStyle = '#fff';
+        ctx.stroke();
+      }
+      boxesRef.current = [];
+      layoutCanvas();
+    });
+    return () => cancelAnimationFrame(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab, src, workMask, maskVer, points]);
+
+  useEffect(() => {
+    const c = canvasRef.current;
+    if (!c || !base || tab === 'cutout') return;
     const id = requestAnimationFrame(() => {
       c.width = base.width;
       c.height = base.height;
@@ -219,7 +376,20 @@ export function PhotoEditor() {
     return { x: ((clientX - r.left) / r.width) * c.width, y: ((clientY - r.top) / r.height) * c.height, W: c.width, H: c.height };
   };
   const onCanvasDown = (e: React.PointerEvent) => {
-    if (tab === 'crop') return;
+    if (tab === 'crop' || aiBusy) return;
+    if (tab === 'cutout') {
+      const pt = toCanvasPt(e.clientX, e.clientY);
+      if (cutTool === 'tap+' || cutTool === 'tap-') {
+        const next = [...points, { x: pt.x, y: pt.y, positive: cutTool === 'tap+' }];
+        setPoints(next);
+        runSam(next);
+      } else {
+        brushing.current = { x: pt.x, y: pt.y };
+        paintMask(pt.x, pt.y);
+        (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+      }
+      return;
+    }
     const pt = toCanvasPt(e.clientX, e.clientY);
     const hit = hitLayer(boxesRef.current, pt.x, pt.y);
     if (!hit) {
@@ -245,6 +415,12 @@ export function PhotoEditor() {
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
   };
   const onDragMove = (e: React.PointerEvent) => {
+    if (brushing.current) {
+      const pt = toCanvasPt(e.clientX, e.clientY);
+      paintMask(pt.x, pt.y, brushing.current);
+      brushing.current = { x: pt.x, y: pt.y };
+      return;
+    }
     const d = drag.current;
     if (!d) return;
     const pt = toCanvasPt(e.clientX, e.clientY);
@@ -265,7 +441,10 @@ export function PhotoEditor() {
     }
     hist.set((prev) => ({ ...prev, layers: prev.layers.map((l) => (l.id === d.id ? { ...l, ...patch } : l)) }), false);
   };
-  const onDragEnd = () => (drag.current = null);
+  const onDragEnd = () => {
+    drag.current = null;
+    brushing.current = null;
+  };
 
   const selBox = boxesRef.current.find((b) => b.id === selLayer);
   const handlePos = (() => {
@@ -345,6 +524,7 @@ export function PhotoEditor() {
     { id: 'filter', icon: 'wand', label: 'pe.tab.filter' },
     { id: 'text', icon: 'text', label: 'pe.tab.text' },
     { id: 'overlay', icon: 'image', label: 'pe.tab.overlay' },
+    { id: 'cutout', icon: 'cutout', label: 'pe.tab.cutout' },
   ];
 
   return (
@@ -392,6 +572,76 @@ export function PhotoEditor() {
 
         <div className="ve-text-editor pe-panel">
           {mode === 'beginner' && <p className="ve-help">{t(`pe.help.${tab}` as DictKey)}</p>}
+
+          {tab === 'cutout' && (
+            <>
+              <div className="ve-actions">
+                <button className="ve-act" onClick={runAutoPerson} disabled={!!aiBusy}>
+                  <Icon name="person" size={24} />
+                  <span>{t('cut.autoPerson')}</span>
+                </button>
+                <button className="ve-act" aria-pressed={cutTool === 'tap+'} onClick={() => setCutTool('tap+')}>
+                  <Icon name="plus" size={24} />
+                  <span>{t('cut.tapAdd')}</span>
+                </button>
+                <button className="ve-act" aria-pressed={cutTool === 'tap-'} onClick={() => setCutTool('tap-')} disabled={!points.length}>
+                  <Icon name="minus" size={24} />
+                  <span>{t('cut.tapRemove')}</span>
+                </button>
+                <button className="ve-act" aria-pressed={cutTool === 'brush+'} onClick={() => setCutTool('brush+')}>
+                  <Icon name="edit" size={24} />
+                  <span>{t('cut.brushAdd')}</span>
+                </button>
+                <button className="ve-act" aria-pressed={cutTool === 'brush-'} onClick={() => setCutTool('brush-')} disabled={!workMask}>
+                  <Icon name="eraser" size={24} />
+                  <span>{t('cut.brushRemove')}</span>
+                </button>
+                <button
+                  className="ve-act danger"
+                  disabled={!workMask && !s.cutout}
+                  onClick={() => {
+                    setWorkMask(null);
+                    setPoints([]);
+                    if (s.cutout) setState({ cutout: null });
+                  }}
+                >
+                  <Icon name="trash" size={24} />
+                  <span>{t('cut.clear')}</span>
+                </button>
+              </div>
+              {(cutTool === 'brush+' || cutTool === 'brush-') && (
+                <div className="ve-row">
+                  <span className="ve-row-label">{t('wm.brushSize')}</span>
+                  <input type="range" min={6} max={160} value={brushSize} onChange={(e) => setBrushSize(+e.target.value)} />
+                </div>
+              )}
+              <button className="btn primary big block" onClick={applyCut} disabled={!workMask || !!aiBusy}>
+                <Icon name="check" /> {t('cut.apply')}
+              </button>
+              {s.cutout && (
+                <div className="ve-row">
+                  <span className="ve-row-label">{t('cut.bg')}</span>
+                  <div className="chips">
+                    {(['transparent', 'white', 'black', 'blur'] as const).map((b) => (
+                      <button key={b} className="chip" aria-pressed={s.cutout?.bg === b} onClick={() => setState({ cutout: { ...s.cutout!, bg: b } })}>
+                        {t(`cut.bg.${b}` as DictKey)}
+                      </button>
+                    ))}
+                    <label className="chip" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                      {t('cut.bg.color')}
+                      <input
+                        type="color"
+                        value={s.cutout.bg.startsWith('#') ? s.cutout.bg : '#3aa0ff'}
+                        onChange={(e) => setState({ cutout: { ...s.cutout!, bg: e.target.value } })}
+                        style={{ width: 32, height: 28, border: 0, padding: 0, background: 'none' }}
+                      />
+                    </label>
+                  </div>
+                </div>
+              )}
+              <p className="small muted" style={{ margin: 0 }}>{t('ai.note')}</p>
+            </>
+          )}
 
           {tab === 'crop' && (
             <>
@@ -583,6 +833,26 @@ export function PhotoEditor() {
         </div>
       </div>
 
+      {aiBusy && (
+        <div className="overlay">
+          <div className="sheet" role="status">
+            <h2>{aiBusy.label}</h2>
+            {aiBusy.total ? (
+              <>
+                <div className="bar">
+                  <i style={{ width: `${Math.round(((aiBusy.got ?? 0) / aiBusy.total) * 100)}%` }} />
+                </div>
+                <p className="muted">
+                  {(aiBusy.got ?? 0).toFixed(1)} / {aiBusy.total.toFixed(0)} MB · {t('ai.onceOnly')}
+                </p>
+              </>
+            ) : (
+              <p className="muted">{t('ai.wait')}</p>
+            )}
+          </div>
+        </div>
+      )}
+
       {showExport && <ExportImageSheet src={src} state={s} overlays={overlays.current} lang={lang} onClose={() => setShowExport(false)} />}
     </div>
   );
@@ -716,7 +986,7 @@ function CropOverlay({
 
 function ExportImageSheet({ src, state, overlays, lang, onClose }: { src: Source; state: PhotoState; overlays: Map<string, Overlay>; lang: 'th' | 'en'; onClose: () => void }) {
   const { t } = useSettings();
-  const [fmt, setFmt] = useState<ImageFormat>(src.file.type === 'image/png' ? 'png' : 'jpg');
+  const [fmt, setFmt] = useState<ImageFormat>(src.file.type === 'image/png' || state.cutout?.bg === 'transparent' ? 'png' : 'jpg');
   const [quality, setQuality] = useState(0.92);
   const [maxSide, setMaxSide] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -770,6 +1040,7 @@ function ExportImageSheet({ src, state, overlays, lang, onClose }: { src: Source
                 ))}
               </div>
             </div>
+            {state.cutout?.bg === 'transparent' && fmt === 'jpg' && <div className="warns small" style={{ marginTop: 8 }}>{t('warn.alphaLost')}</div>}
             {fmt !== 'png' && (
               <div className="field">
                 <div className="label">{t('pro.quality')}</div>

@@ -3,11 +3,11 @@ import { useSettings } from './settings';
 import { Icon } from './components/Icon';
 import { SettingsSheet } from './components/SettingsSheet';
 import { Home } from './Home';
-import { ComingSoon } from './ComingSoon';
 import { CompressPage } from './tools/compress/CompressPage';
 import { VideoTool } from './tools/video/VideoEditor';
 import { PhotoEditor } from './tools/photo/PhotoEditor';
 import { FramesTool } from './tools/frames/FramesTool';
+import { WatermarkTool } from './tools/watermark/WatermarkTool';
 import type { DictKey } from './i18n';
 
 export type Route = 'home' | 'compress' | 'video' | 'photo' | 'frames' | 'watermark';
@@ -118,13 +118,13 @@ export function App() {
             </button>
           </header>
 
-          <main className={`main ${(route === 'video' && param) || route === 'photo' ? 'full' : ''}`}>
+          <main className={`main ${(route === 'video' && param) || route === 'photo' || route === 'watermark' ? 'full' : ''}`}>
             {route === 'home' && <Home go={go} />}
             {route === 'compress' && <CompressPage />}
             {route === 'video' && <VideoTool projectId={param} />}
             {route === 'photo' && <PhotoEditor />}
             {route === 'frames' && <FramesTool />}
-            {route === 'watermark' && <ComingSoon tool={route} />}
+            {route === 'watermark' && <WatermarkTool />}
           </main>
 
           {showSettings && <SettingsSheet onClose={() => setShowSettings(false)} />}

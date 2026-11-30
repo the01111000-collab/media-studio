@@ -56,7 +56,11 @@ export type Layer = {
   imageId?: string;
 };
 
+export type CutoutBg = 'transparent' | 'white' | 'black' | 'blur' | string;
+
 export type PhotoState = {
+  /** ไดคัท: หน้ากากเก็บในรายการรูปซ้อน (maskId) ใช้กับรูปต้นฉบับก่อนหมุน/ครอป */
+  cutout?: { maskId: string; bg: CutoutBg } | null;
   rotate: 0 | 90 | 180 | 270;
   flipH: boolean;
   flipV: boolean;
@@ -316,7 +320,9 @@ export function hitLayer(boxes: LayerBox[], x: number, y: number) {
 }
 
 /** สร้างภาพผลลัพธ์ขนาดเต็ม */
-export function renderFull(src: ImageBitmap, s: PhotoState, images: Map<string, ImageBitmap>, maxSide = 0) {
+export function renderFull(src0: ImageBitmap, s: PhotoState, images: Map<string, ImageBitmap>, maxSide = 0) {
+  const mask = s.cutout ? images.get(s.cutout.maskId) : undefined;
+  const src: CanvasImageSource & { width: number; height: number } = mask ? applyCutout(src0, mask, s.cutout!.bg) : src0;
   const o = orientedSize(src.width, src.height, s);
   // ไม่ให้เกินขีดจำกัดของ Safari ทั้งตอนหมุนและตอนครอป
   let scale = Math.min(1, Math.sqrt(MAX_CANVAS_PIXELS / (o.w * o.h)) * 0.999);
@@ -351,4 +357,39 @@ export function fitCropToAspect(crop: Rect, ratio: number | null, ow: number, oh
   const x = Math.min(1 - w, Math.max(0, cx - w / 2));
   const y = Math.min(1 - h, Math.max(0, cy - h / 2));
   return { x, y, w, h };
+}
+
+/** ใช้ผลไดคัทกับรูปต้นฉบับ: เก็บเฉพาะส่วนที่เลือก แล้วเติมพื้นหลังตามที่เลือก */
+export function applyCutout(src: CanvasImageSource & { width: number; height: number }, mask: CanvasImageSource, bg: CutoutBg, maxPixels = MAX_CANVAS_PIXELS) {
+  let w = src.width;
+  let h = src.height;
+  if (w * h > maxPixels) {
+    const k = Math.sqrt(maxPixels / (w * h)) * 0.999;
+    w = Math.round(w * k);
+    h = Math.round(h * k);
+  }
+  const fg = makeCanvas(w, h);
+  const fctx = fg.getContext('2d')!;
+  fctx.drawImage(src, 0, 0, w, h);
+  fctx.globalCompositeOperation = 'destination-in';
+  fctx.drawImage(mask, 0, 0, w, h);
+  if (bg === 'transparent') return fg;
+  const out = makeCanvas(w, h);
+  const ctx = out.getContext('2d')!;
+  if (bg === 'blur') {
+    // เบลอพื้นหลัง: ย่อเล็กแล้วขยายกลับ
+    const k = Math.max(1, Math.round(Math.max(w, h) / 48));
+    const small = makeCanvas(w / k, h / k);
+    const sctx = small.getContext('2d')!;
+    sctx.imageSmoothingQuality = 'high';
+    sctx.drawImage(src, 0, 0, small.width, small.height);
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(small, 0, 0, w, h);
+  } else {
+    ctx.fillStyle = bg === 'white' ? '#ffffff' : bg === 'black' ? '#000000' : bg;
+    ctx.fillRect(0, 0, w, h);
+  }
+  ctx.drawImage(fg, 0, 0);
+  fg.width = fg.height = 0;
+  return out;
 }

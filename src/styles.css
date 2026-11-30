@@ -1527,3 +1527,63 @@ input[type='range'] {
   background: #000;
   pointer-events: none;
 }
+/* พื้นตารางหมากรุก: เห็นส่วนโปร่งใสของรูป */
+.pe .ve-canvas {
+  background: repeating-conic-gradient(#d9d9d9 0% 25%, #ffffff 0% 50%) 50% / 20px 20px;
+}
+
+/* ---------- ลบลายน้ำ ---------- */
+.wm-canvas {
+  touch-action: none;
+  cursor: crosshair;
+}
+.wm-video-area {
+  display: flex;
+  justify-content: center;
+  padding: 8px 16px 0;
+  background: #000;
+  min-height: 200px;
+}
+.wm-video-wrap {
+  position: relative;
+  touch-action: none;
+}
+.wm-video-wrap video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: fill;
+  pointer-events: none;
+}
+.wm-box {
+  position: absolute;
+  border: 2px dashed rgba(255, 255, 255, 0.9);
+  background: rgba(255, 122, 69, 0.25);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.5);
+  touch-action: none;
+  cursor: move;
+}
+.wm-box.sel {
+  border: 3px solid var(--accent);
+  background: rgba(255, 122, 69, 0.35);
+}
+.wm-size {
+  position: absolute;
+  right: -14px;
+  bottom: -14px;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: var(--accent);
+  border: 2px solid #fff;
+  touch-action: none;
+  cursor: nwse-resize;
+}
+.wm-scrub {
+  padding: 10px 12px 0;
+}
+.wm-scrub input {
+  width: 100%;
+  margin: 0;
+}
