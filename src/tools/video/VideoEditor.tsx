@@ -156,6 +156,8 @@ function Editor({ id }: { id: string }) {
   const engineRef = useRef<PreviewEngine | null>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const frameRef = useRef<HTMLDivElement>(null);
+  const timeTextRef = useRef<HTMLElement>(null);
+  const followRef = useRef<((t: number) => void) | null>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const mediaInput = useRef<HTMLInputElement>(null);
   const musicInput = useRef<HTMLInputElement>(null);
@@ -204,9 +206,20 @@ function Editor({ id }: { id: string }) {
     if (loaded !== 'ok' || !canvasRef.current || !frameRef.current) return;
     const eng = new PreviewEngine(canvasRef.current, frameRef.current);
     engineRef.current = eng;
+    let lastState = 0;
     eng.onTime = (tt, pl) => {
-      setTime(tt);
-      setPlaying(pl);
+      // ระหว่างเล่น: อัปเดตแค่ตัวเลขเวลาและตำแหน่งไทม์ไลน์ (เบาเครื่อง) วาดส่วนอื่นใหม่เป็นระยะ
+      if (timeTextRef.current) timeTextRef.current.textContent = formatTime(tt);
+      followRef.current?.(tt);
+      const now = performance.now();
+      if (!pl) {
+        setTime(tt);
+        setPlaying(false);
+      } else if (now - lastState > 500) {
+        lastState = now;
+        setTime(tt);
+        setPlaying(true);
+      }
     };
     eng.setAssets(assetsRef.current);
     eng.setProject(hist.get());
@@ -591,6 +604,7 @@ function Editor({ id }: { id: string }) {
         onZoom={zoom}
         onDragStart={hist.checkpoint}
         onDragChange={(np) => hist.set(np, false)}
+        followRef={followRef}
       />
     ),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -653,7 +667,7 @@ function Editor({ id }: { id: string }) {
           <Icon name={playing ? 'pause' : 'play'} size={26} />
         </button>
         <span className="ve-time">
-          <b>{formatTime(time)}</b> / {formatTime(total)}
+          <b ref={timeTextRef}>{formatTime(time)}</b> / {formatTime(total)}
         </span>
         <span className="ve-status small muted">{busy ? t('ve.adding') : saved ? t('ve.saved') : t('ve.saving')}</span>
         <button className="btn ghost icon-only" onClick={() => setPps((v) => Math.max(4, v / 1.5))} aria-label={t('ve.zoomOut')} title={t('ve.zoomOut')}>

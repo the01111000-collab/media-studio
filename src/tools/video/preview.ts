@@ -243,7 +243,9 @@ export class PreviewEngine {
       if (activeEl.paused) {
         if (Math.abs(activeEl.currentTime - src) > 0.05) activeEl.currentTime = src;
         activeEl.play().catch(() => {});
-      } else if (Math.abs(activeEl.currentTime - src) > 0.35) {
+        this.waitingSince = performance.now();
+      } else if (Math.abs(activeEl.currentTime - src) > 1.0 && !activeEl.seeking) {
+        // ห่างกันมาก (เช่น เพิ่งกระโดดเวลา) ค่อยสั่งเลื่อน ไม่งั้นปล่อยให้วิดีโอเดินเอง
         activeEl.currentTime = src;
       }
     }
@@ -283,7 +285,7 @@ export class PreviewEngine {
     if (!p) return;
     if (this.playing) {
       const total = totalDuration(p);
-      this.t = this.startT + (now - this.startPerf) / 1000;
+      this.advanceClock(now);
       if (this.t >= total) {
         this.t = total;
         this.pause();
@@ -291,7 +293,7 @@ export class PreviewEngine {
         this.syncPlayback();
       }
       this.dirty = true;
-      if (now - this.lastEmit > 60) {
+      if (now - this.lastEmit > 30) {
         this.lastEmit = now;
         this.onTime?.(this.t, this.playing);
       }
@@ -301,6 +303,36 @@ export class PreviewEngine {
     if (this.dirty) {
       this.dirty = false;
       this.draw();
+    }
+  }
+
+  private waitingSince = 0;
+
+  /**
+   * เดินเวลา: ระหว่างคลิปวิดีโอ ใช้เวลาจากตัวเล่นวิดีโอเป็นหลัก (ภาพจะลื่น ไม่ถูกสั่งกระโดดไปมา)
+   * ระหว่างรูปภาพ ใช้นาฬิกาของเครื่อง
+   */
+  private advanceClock(now: number) {
+    const p = this.project!;
+    const cur = clipAt(p, this.t);
+    const isVideo = cur && this.assets.get(cur.clip.assetId)?.meta.kind === 'video';
+    const el = isVideo ? this.mainEls.get(cur!.clip.assetId) : undefined;
+    if (cur && el) {
+      const running = !el.paused && !el.seeking && el.readyState >= 2;
+      const fromEl = cur.start + (el.currentTime - cur.clip.in);
+      if (el.ended || el.currentTime >= cur.clip.out - 0.03) {
+        this.t = cur.end + 0.0005;
+      } else if (running && fromEl >= cur.start - 0.05) {
+        this.t = Math.max(this.t, Math.min(fromEl, cur.end));
+        this.waitingSince = 0;
+      } else if (this.waitingSince && now - this.waitingSince > 2000) {
+        // วิดีโอค้างนานเกินไป เดินเวลาต่อเองกันแอปค้าง
+        this.t += (now - this.startPerf) / 1000;
+      }
+      this.startPerf = now;
+      this.startT = this.t;
+    } else {
+      this.t = this.startT + (now - this.startPerf) / 1000;
     }
   }
 

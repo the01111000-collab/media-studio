@@ -23,6 +23,8 @@ type Props = {
   onDragStart: () => void;
   /** ระหว่างลาก: เปลี่ยนงานโดยไม่จดประวัติ */
   onDragChange: (p: Project) => void;
+  /** ระหว่างเล่น: เลื่อนไทม์ไลน์ตามเวลาโดยตรง (ไม่ต้องวาดหน้าจอใหม่ทั้งหมด) */
+  followRef?: React.MutableRefObject<((t: number) => void) | null>;
 };
 
 const TILE = 56;
@@ -37,6 +39,23 @@ export function Timeline(props: Props) {
   const pinch = useRef<{ d0: number; pps0: number } | null>(null);
   const total = totalDuration(p);
   const items = layout(p);
+  const ppsRef = useRef(pps);
+  ppsRef.current = pps;
+  useEffect(() => {
+    if (!props.followRef) return;
+    props.followRef.current = (tt: number) => {
+      const el = scroller.current;
+      if (!el || drag.current) return;
+      const target = Math.round(tt * ppsRef.current);
+      if (Math.abs(el.scrollLeft - target) > 1) {
+        ignoreScroll.current = target;
+        el.scrollLeft = target;
+      }
+    };
+    return () => {
+      if (props.followRef) props.followRef.current = null;
+    };
+  }, [props.followRef]);
 
   useLayoutEffect(() => {
     const el = scroller.current;
