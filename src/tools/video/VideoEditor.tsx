@@ -155,6 +155,7 @@ function Editor({ id }: { id: string }) {
   const [showExport, setShowExport] = useState(false);
   const engineRef = useRef<PreviewEngine | null>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const frameRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const mediaInput = useRef<HTMLInputElement>(null);
   const musicInput = useRef<HTMLInputElement>(null);
@@ -200,8 +201,8 @@ function Editor({ id }: { id: string }) {
 
   // ---------- ตัวเล่นตัวอย่าง ----------
   useEffect(() => {
-    if (loaded !== 'ok' || !canvasRef.current) return;
-    const eng = new PreviewEngine(canvasRef.current);
+    if (loaded !== 'ok' || !canvasRef.current || !frameRef.current) return;
+    const eng = new PreviewEngine(canvasRef.current, frameRef.current);
     engineRef.current = eng;
     eng.onTime = (tt, pl) => {
       setTime(tt);
@@ -241,16 +242,19 @@ function Editor({ id }: { id: string }) {
     if (!stage || !canvas) return;
     const fit = () => {
       const r = aspectRatio(p.aspect);
-      const sw = stage.clientWidth;
-      const sh = stage.clientHeight;
+      const sw = stage.clientWidth - 32;
+      const sh = stage.clientHeight - 20;
       let w = sw;
       let h = w / r;
       if (h > sh) {
         h = sh;
         w = h * r;
       }
-      canvas.style.width = `${Math.floor(w)}px`;
-      canvas.style.height = `${Math.floor(h)}px`;
+      const frame = frameRef.current;
+      if (frame) {
+        frame.style.width = `${Math.floor(w)}px`;
+        frame.style.height = `${Math.floor(h)}px`;
+      }
       const dpr = Math.min(2, window.devicePixelRatio || 1);
       const scale = Math.min(dpr, 1280 / Math.max(w, h));
       engineRef.current?.setSize(Math.max(2, Math.round(w * scale)), Math.max(2, Math.round(h * scale)));
@@ -626,7 +630,9 @@ function Editor({ id }: { id: string }) {
       />
 
       <div className="ve-stage" ref={stageRef} onPointerDown={onStageDown} onPointerMove={onStageMove} onPointerUp={onStageUp} onPointerCancel={onStageUp}>
-        <canvas ref={canvasRef} className="ve-canvas" style={{ visibility: total > 0 ? 'visible' : 'hidden' }} />
+        <div ref={frameRef} className="ve-frame" style={{ visibility: total > 0 ? 'visible' : 'hidden' }}>
+          <canvas ref={canvasRef} className="ve-canvas-overlay" />
+        </div>
         {loaded === 'ok' && total <= 0 && (
           <button className="drop ve-empty" onClick={() => mediaInput.current?.click()} disabled={busy > 0}>
             <span className="big-ico">

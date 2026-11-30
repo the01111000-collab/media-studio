@@ -1,21 +1,25 @@
 /**
- * ตัวเล่นตัวอย่าง: ใช้ตัวเล่นวิดีโอของเบราว์เซอร์ (ถอดรหัสด้วยชิปของเครื่อง) แล้ววาดลงผืนภาพ
- * พร้อมข้อความ เสียงทั้งหมดผ่าน Web Audio เพื่อให้ปรับระดับเสียงได้บน iPad
+ * ตัวเล่นตัวอย่าง
+ * - วิดีโอ: ใช้ตัวเล่นของเบราว์เซอร์แสดงบนจอโดยตรง (Safari บน iPad ไม่อัปเดตภาพของวิดีโอที่ถูกซ่อน
+ *   จึงวาดลงผืนภาพไม่ได้) แล้ววางผืนภาพโปร่งใสทับไว้สำหรับข้อความ/ซับ
+ * - รูปภาพ: วาดลงผืนภาพ
+ * - เสียงทั้งหมดผ่าน Web Audio เพื่อให้ปรับระดับเสียงได้บน iPad
  */
 import { clipAt, layout, totalDuration, type Project } from './model';
 import type { LoadedAsset } from './assets';
 import { drawMedia, drawTexts, type TextBox } from './render';
 
-type MediaEl = HTMLVideoElement;
+type MediaEl = HTMLMediaElement;
 
 export class PreviewEngine {
   readonly canvas: HTMLCanvasElement;
+  private frame: HTMLElement;
   private ctx: CanvasRenderingContext2D;
   private project: Project | null = null;
   private assets = new Map<string, LoadedAsset>();
-  private mainEls = new Map<string, MediaEl>();
+  private mainEls = new Map<string, HTMLVideoElement>();
   private audioEls = new Map<string, MediaEl>();
-  private host: HTMLDivElement;
+  private audioHost: HTMLDivElement;
   private ac: AudioContext | null = null;
   private gains = new WeakMap<HTMLMediaElement, GainNode>();
   private raf = 0;
@@ -23,19 +27,22 @@ export class PreviewEngine {
   private startPerf = 0;
   private startT = 0;
   private lastEmit = 0;
+  private shownEl: HTMLVideoElement | null = null;
   t = 0;
   playing = false;
   highlightTextId?: string;
   textBoxes: TextBox[] = [];
   onTime?: (t: number, playing: boolean) => void;
 
-  constructor(canvas: HTMLCanvasElement) {
+  /** frame: กล่องที่ครอบผืนภาพ (วิดีโอจะถูกวางไว้ในกล่องนี้ ใต้ผืนภาพ) */
+  constructor(canvas: HTMLCanvasElement, frame: HTMLElement) {
     this.canvas = canvas;
+    this.frame = frame;
     this.ctx = canvas.getContext('2d')!;
-    this.host = document.createElement('div');
-    this.host.setAttribute('aria-hidden', 'true');
-    this.host.style.cssText = 'position:fixed;left:0;top:0;width:2px;height:2px;overflow:hidden;opacity:0;pointer-events:none;';
-    document.body.appendChild(this.host);
+    this.audioHost = document.createElement('div');
+    this.audioHost.setAttribute('aria-hidden', 'true');
+    this.audioHost.style.cssText = 'position:fixed;left:0;top:0;width:1px;height:1px;overflow:hidden;pointer-events:none;';
+    document.body.appendChild(this.audioHost);
     this.loop = this.loop.bind(this);
     this.raf = requestAnimationFrame(this.loop);
   }
@@ -46,8 +53,9 @@ export class PreviewEngine {
       el.pause();
       el.removeAttribute('src');
       el.load();
+      el.remove();
     }
-    this.host.remove();
+    this.audioHost.remove();
     this.ac?.close().catch(() => {});
   }
 
@@ -77,15 +85,27 @@ export class PreviewEngine {
     this.dirty = true;
   }
 
-  private makeEl(url: string): MediaEl {
+  private makeVideo(url: string): HTMLVideoElement {
     const el = document.createElement('video');
     el.playsInline = true;
+    el.setAttribute('playsinline', '');
+    el.setAttribute('webkit-playsinline', '');
     el.preload = 'auto';
-    el.crossOrigin = 'anonymous';
     el.src = url;
+    el.className = 've-video';
+    el.style.visibility = 'hidden';
     el.addEventListener('seeked', () => (this.dirty = true));
     el.addEventListener('loadeddata', () => (this.dirty = true));
-    this.host.appendChild(el);
+    this.frame.insertBefore(el, this.canvas);
+    if (this.ac) this.connect(el);
+    return el;
+  }
+
+  private makeAudio(url: string): MediaEl {
+    const el = document.createElement('audio');
+    el.preload = 'auto';
+    el.src = url;
+    this.audioHost.appendChild(el);
     if (this.ac) this.connect(el);
     return el;
   }
@@ -97,7 +117,7 @@ export class PreviewEngine {
     for (const id of needMain) {
       if (!this.mainEls.has(id)) {
         const a = this.assets.get(id);
-        if (a) this.mainEls.set(id, this.makeEl(a.url));
+        if (a) this.mainEls.set(id, this.makeVideo(a.url));
       }
     }
     for (const [id, el] of this.mainEls) {
@@ -105,13 +125,14 @@ export class PreviewEngine {
         el.pause();
         el.remove();
         this.mainEls.delete(id);
+        if (this.shownEl === el) this.shownEl = null;
       }
     }
     const needAudio = new Set(p.audio.map((a) => a.id));
     for (const a of p.audio) {
       if (!this.audioEls.has(a.id)) {
         const asset = this.assets.get(a.assetId);
-        if (asset) this.audioEls.set(a.id, this.makeEl(asset.url));
+        if (asset) this.audioEls.set(a.id, this.makeAudio(asset.url));
       }
     }
     for (const [id, el] of this.audioEls) {
@@ -167,20 +188,22 @@ export class PreviewEngine {
     } catch {
       /* ignore */
     }
-    // ปลดล็อกทุกตัวเล่นในจังหวะที่ผู้ใช้แตะ
+    // ปลดล็อกทุกตัวเล่นในจังหวะที่ผู้ใช้แตะ (เงียบไว้ก่อน)
+    const cur = clipAt(p, this.t);
+    const activeEl = cur ? this.mainEls.get(cur.clip.assetId) : undefined;
     for (const el of [...this.mainEls.values(), ...this.audioEls.values()]) {
+      if (el === activeEl) continue;
       if (el.paused) {
         this.setVolume(el, 0);
         el.play()
-          .then(() => {
-            if (!this.playing) el.pause();
-          })
+          .then(() => el.pause())
           .catch(() => {});
       }
     }
     this.playing = true;
     this.startPerf = performance.now();
     this.startT = this.t;
+    this.syncPlayback();
     this.dirty = true;
   }
 
@@ -212,7 +235,7 @@ export class PreviewEngine {
     const nextEl = next && next.clip.assetId !== cur?.clip.assetId ? this.mainEls.get(next.clip.assetId) : undefined;
 
     for (const [, el] of this.mainEls) {
-      if (el !== activeEl && el !== nextEl && !el.paused) el.pause();
+      if (el !== activeEl && !el.paused) el.pause();
     }
     if (cur && activeEl) {
       const src = cur.clip.in + (t - cur.start);
@@ -220,13 +243,12 @@ export class PreviewEngine {
       if (activeEl.paused) {
         if (Math.abs(activeEl.currentTime - src) > 0.05) activeEl.currentTime = src;
         activeEl.play().catch(() => {});
-      } else if (Math.abs(activeEl.currentTime - src) > 0.3) {
+      } else if (Math.abs(activeEl.currentTime - src) > 0.35) {
         activeEl.currentTime = src;
       }
     }
     // เตรียมคลิปถัดไปไว้ล่วงหน้า ให้ต่อกันลื่น
     if (next && nextEl && cur && t > cur.end - 0.8) {
-      if (!nextEl.paused) nextEl.pause();
       if (Math.abs(nextEl.currentTime - next.clip.in) > 0.05 && !nextEl.seeking) nextEl.currentTime = next.clip.in;
     }
 
@@ -240,7 +262,7 @@ export class PreviewEngine {
         if (el.paused) {
           el.currentTime = src;
           el.play().catch(() => {});
-        } else if (Math.abs(el.currentTime - src) > 0.3) el.currentTime = src;
+        } else if (Math.abs(el.currentTime - src) > 0.35) el.currentTime = src;
       } else if (!el.paused) el.pause();
     }
   }
@@ -282,27 +304,37 @@ export class PreviewEngine {
     }
   }
 
+  /** แสดงตัวเล่นวิดีโอเฉพาะคลิปที่กำลังแสดง */
+  private show(el: HTMLVideoElement | null, fit?: string) {
+    if (el && fit) el.style.objectFit = fit;
+    if (this.shownEl === el) return;
+    if (this.shownEl) this.shownEl.style.visibility = 'hidden';
+    if (el) el.style.visibility = 'visible';
+    this.shownEl = el;
+  }
+
   private draw() {
     const p = this.project!;
     const W = this.canvas.width;
     const H = this.canvas.height;
     const ctx = this.ctx;
+    ctx.clearRect(0, 0, W, H);
     const cur = clipAt(p, Math.min(this.t, Math.max(0, totalDuration(p) - 0.001)));
     if (!cur) {
+      this.show(null);
       ctx.fillStyle = '#000';
       ctx.fillRect(0, 0, W, H);
     } else {
       const asset = this.assets.get(cur.clip.assetId);
       if (asset?.meta.kind === 'image' && asset.image) {
+        this.show(null);
         drawMedia(ctx, W, H, asset.image, asset.image.width, asset.image.height, cur.clip.fit);
       } else {
-        const el = this.mainEls.get(cur.clip.assetId);
-        if (el && el.readyState >= 2) drawMedia(ctx, W, H, el, el.videoWidth, el.videoHeight, cur.clip.fit);
-        else if (!el) drawMedia(ctx, W, H, null, 0, 0, 'contain');
-        else {
-          // ภาพยังไม่พร้อม รอวาดรอบถัดไป
-          this.dirty = true;
-          return;
+        const el = this.mainEls.get(cur.clip.assetId) ?? null;
+        this.show(el, cur.clip.fit);
+        if (!el) {
+          ctx.fillStyle = '#000';
+          ctx.fillRect(0, 0, W, H);
         }
       }
     }

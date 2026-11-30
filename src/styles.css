@@ -1504,3 +1504,26 @@ input[type='range'] {
   height: 22px;
   accent-color: var(--accent);
 }
+
+/* กล่องภาพตัวอย่าง: วิดีโออยู่ด้านล่าง ผืนภาพโปร่งใส (ข้อความ/รูป) ทับด้านบน */
+.ve-frame {
+  position: relative;
+  flex: none;
+  border-radius: 10px;
+  overflow: hidden;
+  background: #000;
+  box-shadow: var(--shadow);
+}
+.ve-frame .ve-video,
+.ve-frame .ve-canvas-overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.ve-frame .ve-video {
+  object-fit: contain;
+  background: #000;
+  pointer-events: none;
+}
